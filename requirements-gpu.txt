@@ -1,0 +1,9 @@
+# NVIDIA GPU (tested on GTX 1650, driver 621): voice 6x faster, hearing ~3x faster than the laptop CPU.
+# CUDA 12 builds (ctranslate2 4.9 for Whisper and onnxruntime-gpu 1.26 for the voice both use CUDA 12).
+onnxruntime-gpu==1.26.0
+nvidia-cublas-cu12==12.9.1.4
+nvidia-cudnn-cu12==9.10.2.21
+nvidia-cuda-runtime-cu12==12.9.79
+nvidia-cufft-cu12==11.4.1.4
+nvidia-curand-cu12==10.3.10.19
+nvidia-cuda-nvrtc-cu12==12.9.86
