@@ -1,25 +1,21 @@
-# Migration Report: BABA_V5 -> SILVI v6.0.0
+# Four-Folder Consolidation & Migration Report
 
-## Summary
+## Audited Source Folders (`C:\Users\rudra\`)
+1. `BABA-AI-Lab` (actual folder; `BABA-AI Lab` with space not present): 2 files (`opencode.json`, `.opencode\skills\bdr-development\SKILL.md`) — historical opencode config only, no Python source.
+2. `BABA-Assistant`: 88 inspected files (runtime data: `gemini_key.txt`, `mcp_secrets/`, `memory.md`, `desktop_settings.json`, `models/`, `logs/`, `ago_loop_logs/`). Zero `.py` source code.
+3. `BABA-Desktop-Assistant`: 1 inspected non-excluded file (`settings.json`) + `data\baba.sqlite`. Zero `.py` source code.
+4. `BABA-JARVIS-Assistant`: 217 inspected files — authoritative source (`src/silvi/`, `tests/`, `docs/`, plus legacy `BABA_V5/`).
 
-The legacy `BABA_V5` codebase (`baba5/`) was migrated into a clean `src/silvi/` package layout under `C:\Users\rudra\BABA-JARVIS-Assistant`, with a full backup preserved in `backups/baba_v5_20261218/`.
+## SHA-256 Audit Summary
+- Report directory: `C:\Users\rudra\SILVI_Consolidation_Report_20261219_001006`
+- Inspected files: **306** | Exact duplicate entries: **38** | Same-path conflicts: **2** (`settings.json` in `BABA-Desktop-Assistant` vs `BABA-JARVIS-Assistant`) | Unique candidates in other folders: **88** (all runtime/model/log artifacts, no unique Python modules).
 
-## Key Transformations
+## Unique Capabilities Retained & Integrated into `src/silvi/`
+- `src/silvi/voice/providers/models.py`: Migrated from `BABA_V5/baba5/models.py` (Kokoro + Whisper model downloader, rebranded to SILVI).
+- `src/silvi/memory/store.py`: Added `import_legacy_markdown()` to safely import facts from `BABA-Assistant/memory.md` without copying or deleting legacy files.
+- `src/silvi/core/config.py` & `src/silvi/security/secrets.py`: Preserve read-only fallback to `BABA-Assistant/models/` and `BABA-Assistant/gemini_key.txt`.
+- Unified launchers (`start_silvi.bat`, `start_silvi_debug.bat`) resolve `.venv` cleanly from both `C:\Users\rudra\SILVI-Windows-AI-Assistant` and `C:\Users\rudra\BABA-JARVIS-Assistant`.
 
-1. **Rebranding to SILVI**:
-   - Assistant identity updated to `SILVI — My Windows AI Assistant` (`__version__ = "6.0.0"`).
-   - Voice persona (`gemini_live.py`) and wake words (`config.py`, `WakeWordDetector`) updated to `"silvi"`, `"सिल्वी"`, `"hey silvi"`, `"ok silvi"`.
-   - Legacy `BABA-Assistant` path retained only as `LEGACY_HOME` fallback for existing `models/` and `gemini_key.txt`.
-2. **Package & Entry-Point Standardization**:
-   - Adopted `src/` layout via `pyproject.toml` (`silvi = "silvi.__main__:main"`).
-   - Replaced legacy `baba_desktop.pyw` / `launch_windows.bat` with `start_silvi.bat` and `start_silvi_debug.bat`.
-3. **Decoupling AGO**:
-   - Removed `ago_status` and `ago_control` from `gemini_live.tool_declarations()`.
-   - Replaced with generic `project_status` and `project_control` backed by `ProjectManager` (`ago_enabled=False` by default).
-4. **New Core Subsystems**:
-   - Added `silvi.core.events.EventBus`, `silvi.core.telemetry.TelemetrySampler`, `silvi.agents.supervisor.TaskSupervisor`, `silvi.memory.store.MemoryStore`, `silvi.tools.skills.SkillsRegistry`, and `silvi.security.permissions.PermissionManager`.
-   - Upgraded UI to `AmbientHud` + `SilviOrb` + 11-tab `SilviCommandCenter` (`PySide6`).
-
-## Mirroring to Canonical Root
-
-`scripts/migrate_to_silvi_root.ps1` is provided to mirror the clean SILVI repository to `C:\Users\rudra\SILVI-Windows-AI-Assistant` (excluding `BABA_V5`, `.venv`, logs, and caches) without modifying the source workspace.
+## Canonical Destination & Rollback
+- Canonical root: `C:\Users\rudra\SILVI-Windows-AI-Assistant`
+- Originals & backups preserved untouched in `C:\Users\rudra\BABA-JARVIS-Assistant\BABA_V5`, `backups\baba_v5_20261218`, and all four original folders.

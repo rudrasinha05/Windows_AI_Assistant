@@ -120,3 +120,20 @@ class MemoryStore:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8")
         return out_path
+
+    def import_legacy_markdown(self, legacy_path: Path | None = None) -> int:
+        """One-time safe import of non-empty facts from legacy BABA-Assistant/memory.md."""
+        from ..core.config import LEGACY_HOME
+        src = legacy_path or (LEGACY_HOME / "memory.md")
+        if not src.is_file():
+            return 0
+        existing = {m.content for m in self.search(limit=5000)}
+        added = 0
+        for raw in src.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw.strip().lstrip("-* ").strip()
+            if not line or line.startswith("#") or line in existing:
+                continue
+            self.add(line, category="fact", verified=True)
+            existing.add(line)
+            added += 1
+        return added
