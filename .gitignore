@@ -1,38 +1,57 @@
-.venv/
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
 
-# Local credentials, private state and generated data
+# Secrets & Credentials (NEVER COMMIT)
+*.key
+*.pem
+*.dpapi
+*.bin
 .env
 .env.*
-!.env.example
-*_key.txt
-*token*.json
-settings.json
-desktop_settings.json
-mcp_servers.json
+gemini_key.txt
 mcp_secrets/
-memory.md
-approvals.jsonl
-*.log
+secrets/
+
+# Local Runtime Data & Logs
 *.db
-*.sqlite*
-*.wav
-*.mp3
-*.mp4
+*.sqlite
+*.sqlite3
+*.log
 e2e_logs/
 logs/
-data/
-models/
 cache/
+models/
+backups/
 *_backup_*/
-*_result.txt
-*_install.txt
-*_probe.txt
-*_dryrun.txt
-*_status.txt
+approvals.jsonl
+memory.md
+desktop_settings.json
+ago_authorization.json
+claude_system_prompt.md
+*.wav
+
+# Diagnostic / Probe outputs
+diag_result.txt
+lab*_result.txt
+lab*_install.txt
+probe*.txt
+selftest_result.txt
+verify_result.txt
+perf_result.txt
 tools_help.txt
-probe_claude.txt
-probe2_claude.txt
-ago_plan_one.txt
+tools_probe.txt
+ago_*.txt
 reel_transcript.txt
+
+# Legacy untouched source
+BABA_V5/.venv/
+BABA_V5/e2e_logs/
+BABA_V5/*_backup_*/
