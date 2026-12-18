@@ -144,6 +144,9 @@ class SilviApp(QApplication):
         self.act_focus = QAction("AI Focus Mode", menu)
         self.act_focus.triggered.connect(lambda: self.show_command_center("focus"))
 
+        self.act_screen = QAction("Open Live Screen", menu)
+        self.act_screen.triggered.connect(self.show_live_screen)
+
         self.act_mute = QAction("Mute Mic", menu)
         self.act_mute.setCheckable(True)
         self.act_mute.triggered.connect(self.toggle_mute)
@@ -159,6 +162,7 @@ class SilviApp(QApplication):
 
         menu.addAction(self.act_open)
         menu.addAction(self.act_focus)
+        menu.addAction(self.act_screen)
         menu.addSeparator()
         menu.addAction(self.act_mute)
         menu.addAction(self.act_restart)
@@ -208,6 +212,12 @@ class SilviApp(QApplication):
     def show_command_center(self, page: str | None = None) -> None:
         if page:
             self.dashboard.show_page(page)
+        self.dashboard.show()
+        self.dashboard.raise_()
+        self.dashboard.activateWindow()
+
+    def show_live_screen(self) -> None:
+        self.dashboard.show_page("screen")
         self.dashboard.show()
         self.dashboard.raise_()
         self.dashboard.activateWindow()

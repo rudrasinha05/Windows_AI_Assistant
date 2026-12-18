@@ -1,15 +1,11 @@
 # Development Status
 
-## Current Milestone: SILVI v6.0.0 Migration
+## Current Milestone: SILVI v6.0.0 — Completion & Verification
 
-- **Code Migration (`BABA_V5` -> `src/silvi/`)**: Complete, with backup in `backups/baba_v5_20261218/`.
-- **Desktop App & CLI (`src/silvi/desktop/app.py`, `src/silvi/__main__.py`)**: Implemented (`SilviApp`, single-instance `QLocalServer`, tray icon, `Ctrl+Alt+M` hotkey, `--console`, `--selftest`).
-- **Core, Security, Projects, Agents, Memory, Skills, Telemetry**: Implemented and unit-tested.
-- **UI (`AmbientHud`, `SilviOrb`, `SilviCommandCenter`)**: Implemented and verified in offscreen Qt tests.
-- **Documentation (`README.md` + 16 files in `docs/`)**: Complete.
-
-## Remaining Cleanup Before Release
-
-1. Update remaining legacy `BABA`/`बाबा` strings in the 8 modules flagged by `tests/test_branding_security.py`.
-2. Re-run `python -m silvi --selftest` with a writable `SILVI_HOME` (or outside sandbox) to confirm `db_init: PASS` and exit code `0`.
-3. Close `sqlite3.Connection` explicitly in `ProjectManager`, `TaskSupervisor`, and `MemoryStore` to eliminate `ResourceWarning`s.
+- **Waves A–F Complete (34/34 Tests Passing):**
+  - **Screen Vision (`src/silvi/desktop/screen_vision/`):** `LiveScreenCapturer`, `ActionOverlay`, `ScreenAnalyzer` implemented and verified on real Windows `1920x1080` desktop.
+  - **Frontend (`src/silvi/desktop/dashboard/command_center.py`, `hud/ambient_hud.py`):** 12-tab Command Center (`Live Screen`, `AgentConstellationWidget`, `Ctrl+K` search), `SilviOrb` (`QFont` paint fix verified on real Windows QPA), `AmbientHud` disappearing-bug fix.
+  - **Core & Hardening:** Explicit SQLite connection closing (`0` `ResourceWarning`s), `TaskSupervisor.probe_providers()`, `SilviApp` tray `"Open Live Screen"` action.
+- **Pending User Authorization (Wave G):**
+  1. Commit & push latest Wave B–F changes to `https://github.com/rudrasinha05/Windows_AI_Assistant.git` (`main`).
+  2. Optional: run `scripts\migrate_to_silvi_root.ps1` outside sandbox to mirror to `C:\Users\rudra\SILVI-Windows-AI-Assistant`.

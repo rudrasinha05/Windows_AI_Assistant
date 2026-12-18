@@ -1,10 +1,12 @@
 """SILVI Command Center & AI Focus Mode (PySide6)."""
 from __future__ import annotations
 from datetime import datetime
+import math
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -32,7 +35,22 @@ from ...projects.manager import ProjectManager
 from ...tools.skills import SkillsRegistry
 from ..computer_use.operator import DesktopOperator
 from ..hud.ambient_hud import SilviOrb
-from ..visualizations.theme import ACCENTS, STATE_LABELS, qss
+from ..screen_vision import ActionOverlay, LiveScreenCapturer, ScreenAnalyzer
+from ..visualizations.theme import (
+    ACCENTS,
+    AMBER,
+    CYAN,
+    INK,
+    LINE,
+    RED,
+    STATE_LABELS,
+    SUBTLE,
+    SURFACE,
+    TEAL,
+    TEXT,
+    VIOLET,
+    qss,
+)
 
 
 def _card(title: str | None = None) -> tuple[QFrame, QVBoxLayout]:
@@ -48,6 +66,171 @@ def _card(title: str | None = None) -> tuple[QFrame, QVBoxLayout]:
     return frame, lay
 
 
+class AgentConstellationWidget(QWidget):
+    """Visual telemetry graph showing discovered agents and active task rings."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._agents: list[Any] = []
+        self._tasks: list[Any] = []
+        self.setMinimumHeight(250)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_data(self, agents: list[Any], tasks: list[Any]) -> None:
+        self._agents = list(agents)
+        self._tasks = list(tasks)
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setBrush(QColor("#0B1220"))
+        p.setPen(QPen(QColor(LINE), 1.2))
+        p.drawRoundedRect(rect, 12, 12)
+
+        cx = rect.center().x()
+        cy = rect.center().y() + 8
+        rx = max(70.0, min(rect.width() * 0.34, 240.0))
+        ry = max(55.0, min(rect.height() * 0.33, 82.0))
+
+        # Concentric orbital guides
+        for scale, alpha in ((0.45, 50), (0.75, 45), (1.0, 65)):
+            guide_pen = QPen(QColor(LINE), 1.0, Qt.PenStyle.DashLine)
+            c = QColor(CYAN)
+            c.setAlpha(alpha)
+            guide_pen.setColor(c)
+            p.setPen(guide_pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), rx * scale, ry * scale)
+
+        active_states = {
+            TaskState.PENDING,
+            TaskState.PLANNING,
+            TaskState.RUNNING,
+            TaskState.VERIFYING,
+            TaskState.NEEDS_APPROVAL,
+        }
+        active_by_agent: dict[str, list[Any]] = {}
+        total_active = 0
+        for t in self._tasks:
+            st = getattr(t, "state", None)
+            if st in active_states:
+                total_active += 1
+                ag = getattr(t, "assigned_agent", "") or ""
+                active_by_agent.setdefault(ag, []).append(t)
+
+        ready_count = sum(1 for a in self._agents if getattr(a, "available", False))
+
+        # Top telemetry header
+        hdr_font = QFont("Segoe UI", 9)
+        hdr_font.setBold(True)
+        p.setFont(hdr_font)
+        p.setPen(QColor(SUBTLE))
+        p.drawText(
+            QRectF(rect.left() + 14, rect.top() + 8, rect.width() - 28, 20),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            f"CONSTELLATION TELEMETRY  |  AGENTS READY: {ready_count}/{len(self._agents)}  |  ACTIVE TASKS: {total_active}",
+        )
+
+        # Central SILVI CORE hub
+        hub_r = 26.0
+        hub_glow = QColor(CYAN)
+        hub_glow.setAlpha(45)
+        p.setBrush(hub_glow)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(cx, cy), hub_r + 8, hub_r + 8)
+
+        p.setBrush(QColor(SURFACE))
+        p.setPen(QPen(QColor(CYAN), 2.2))
+        p.drawEllipse(QPointF(cx, cy), hub_r, hub_r)
+
+        hub_font = QFont("Segoe UI", 8.5)
+        hub_font.setBold(True)
+        p.setFont(hub_font)
+        p.setPen(QColor(TEXT))
+        p.drawText(QRectF(cx - hub_r, cy - hub_r, hub_r * 2, hub_r * 2), Qt.AlignmentFlag.AlignCenter, "SILVI\nCORE")
+
+        if not self._agents:
+            p.setPen(QColor(SUBTLE))
+            p.drawText(
+                QRectF(rect.left(), cy + hub_r + 14, rect.width(), 22),
+                Qt.AlignmentFlag.AlignCenter,
+                "No agents discovered yet",
+            )
+            p.end()
+            return
+
+        n = len(self._agents)
+        node_r = 18.0
+        for idx, agent in enumerate(self._agents):
+            angle = -math.pi / 2.0 + (2.0 * math.pi * idx / max(1, n))
+            nx = cx + rx * math.cos(angle)
+            ny = cy + ry * math.sin(angle)
+
+            name = getattr(agent, "name", f"agent-{idx}")
+            available = bool(getattr(agent, "available", False))
+            agent_tasks = active_by_agent.get(name, [])
+
+            if agent_tasks:
+                ring_color = QColor(AMBER)
+                status_text = f"{len(agent_tasks)} ACTIVE"
+            elif available:
+                ring_color = QColor(TEAL)
+                status_text = "READY"
+            else:
+                ring_color = QColor("#475569")
+                status_text = "OFFLINE"
+
+            # Spoke line from hub to agent node
+            spoke_color = QColor(ring_color)
+            spoke_color.setAlpha(150 if (available or agent_tasks) else 65)
+            spoke_style = Qt.PenStyle.SolidLine if agent_tasks else Qt.PenStyle.DashLine
+            p.setPen(QPen(spoke_color, 1.8 if agent_tasks else 1.1, spoke_style))
+            p.drawLine(QPointF(cx, cy), QPointF(nx, ny))
+
+            # Outer status halo
+            if available or agent_tasks:
+                halo = QColor(ring_color)
+                halo.setAlpha(45)
+                p.setBrush(halo)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawEllipse(QPointF(nx, ny), node_r + 6, node_r + 6)
+
+            # Node body & status ring
+            p.setBrush(QColor(SURFACE))
+            p.setPen(QPen(ring_color, 2.2))
+            p.drawEllipse(QPointF(nx, ny), node_r, node_r)
+
+            # Active task mini-satellites around busy agent
+            for t_idx in range(min(len(agent_tasks), 4)):
+                t_ang = angle - 0.6 + t_idx * 0.4
+                tx = nx + (node_r + 9) * math.cos(t_ang)
+                ty = ny + (node_r + 9) * math.sin(t_ang)
+                p.setBrush(QColor(CYAN))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawEllipse(QPointF(tx, ty), 3.5, 3.5)
+
+            # Initials inside node
+            initials = "".join(part[0].upper() for part in name.replace("-", " ").replace("_", " ").split()[:2]) or "AG"
+            p.setFont(QFont("Segoe UI", 8.5, QFont.Weight.Bold))
+            p.setPen(QColor(TEXT if available or agent_tasks else SUBTLE))
+            p.drawText(QRectF(nx - node_r, ny - node_r, node_r * 2, node_r * 2), Qt.AlignmentFlag.AlignCenter, initials)
+
+            # Agent label & status pill beneath node
+            label_y = ny + node_r + 3
+            p.setFont(QFont("Segoe UI", 8.5, QFont.Weight.DemiBold))
+            p.setPen(QColor(TEXT))
+            p.drawText(QRectF(nx - 68, label_y, 136, 16), Qt.AlignmentFlag.AlignCenter, name[:18])
+
+            p.setFont(QFont("Segoe UI", 7.5))
+            p.setPen(ring_color)
+            p.drawText(QRectF(nx - 68, label_y + 14, 136, 14), Qt.AlignmentFlag.AlignCenter, status_text)
+
+        p.end()
+
+
 class SilviCommandCenter(QMainWindow):
     """Unified futuristic Command Center + AI Focus Mode for SILVI."""
 
@@ -60,6 +243,7 @@ class SilviCommandCenter(QMainWindow):
         ("Home", "home"),
         ("AI Focus", "focus"),
         ("Conversation", "chat"),
+        ("Live Screen", "screen"),
         ("Projects", "projects"),
         ("Agents", "agents"),
         ("Mission Timeline", "tasks"),
@@ -87,6 +271,11 @@ class SilviCommandCenter(QMainWindow):
         self.skills = skills or SkillsRegistry()
         self.desktop_op = desktop_op or DesktopOperator()
         self.telemetry = TelemetrySampler()
+        self.screen_capturer = LiveScreenCapturer(self.desktop_op.permissions, parent=self)
+        self.action_overlay = ActionOverlay()
+        self.screen_analyzer = ScreenAnalyzer(self.desktop_op.permissions, self.desktop_op)
+        self._last_screen_image: QImage | None = None
+        self._last_screen_ts: float | None = None
 
         self.voice_state = "standby"
         self.voice_latency_ms: float | None = None
@@ -121,10 +310,13 @@ class SilviCommandCenter(QMainWindow):
         s_lay.addSpacing(8)
 
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Jump to section...")
+        self.search_box.setPlaceholderText("Jump to section... (Ctrl+K)")
         self.search_box.textChanged.connect(self._on_search_jump)
         s_lay.addWidget(self.search_box)
         s_lay.addSpacing(6)
+
+        self.search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        self.search_shortcut.activated.connect(self._focus_search)
 
         for label, key in self.NAV_ITEMS:
             btn = QPushButton(label)
@@ -148,6 +340,7 @@ class SilviCommandCenter(QMainWindow):
         self._build_home_page()
         self._build_focus_page()
         self._build_chat_page()
+        self._build_screen_page()
         self._build_projects_page()
         self._build_agents_page()
         self._build_tasks_page()
@@ -156,6 +349,10 @@ class SilviCommandCenter(QMainWindow):
         self._build_desktop_page()
         self._build_health_page()
         self._build_settings_page()
+
+        self.screen_capturer.frame_ready.connect(self._on_screen_frame)
+        self.screen_capturer.state_changed.connect(self._on_screen_state_changed)
+        self.screen_capturer.error_occurred.connect(self._on_screen_error)
 
         self.show_page("focus" if settings.get("ui_mode") == "AI_FOCUS" else "home")
 
@@ -170,6 +367,10 @@ class SilviCommandCenter(QMainWindow):
             btn.setChecked(k == key)
         self.stack.setCurrentWidget(self._pages[key])
         self._refresh_page(key)
+
+    def _focus_search(self) -> None:
+        self.search_box.setFocus()
+        self.search_box.selectAll()
 
     def _on_search_jump(self, text: str) -> None:
         q = text.strip().lower()
@@ -298,6 +499,246 @@ class SilviCommandCenter(QMainWindow):
         self.append_transcript("You", txt)
         self.send_text_requested.emit(txt)
 
+    def _build_screen_page(self) -> None:
+        lay = self._add_page("screen")
+        hdr_row = QHBoxLayout()
+        hdr = QLabel("Live Screen & Visual Vision")
+        hdr.setObjectName("h1")
+        hdr_row.addWidget(hdr)
+        hdr_row.addStretch(1)
+
+        self.screen_privacy_badge = QLabel("CAPTURE: OFF")
+        self.screen_privacy_badge.setStyleSheet(
+            f"background: {SURFACE}; color: {SUBTLE}; border: 1px solid {LINE}; "
+            "border-radius: 8px; padding: 5px 12px; font-weight: 700;"
+        )
+        hdr_row.addWidget(self.screen_privacy_badge)
+        lay.addLayout(hdr_row)
+
+        ctrl_card, ctrl_lay = _card("Capture Controls")
+        row1 = QHBoxLayout()
+        row1.addWidget(QLabel("Monitor:"))
+        self.cmb_monitor = QComboBox()
+        row1.addWidget(self.cmb_monitor, 2)
+
+        row1.addWidget(QLabel("FPS:"))
+        self.cmb_fps = QComboBox()
+        for fps_val in (2, 5, 10):
+            self.cmb_fps.addItem(f"{fps_val} FPS", fps_val)
+        self.cmb_fps.setCurrentIndex(1)  # 5 FPS default
+        row1.addWidget(self.cmb_fps)
+
+        self.btn_screen_start = QPushButton("Start")
+        self.btn_screen_start.setObjectName("primary")
+        self.btn_screen_start.clicked.connect(self._start_screen_capture)
+
+        self.btn_screen_pause = QPushButton("Pause")
+        self.btn_screen_pause.setEnabled(False)
+        self.btn_screen_pause.clicked.connect(self.screen_capturer.pause)
+
+        self.btn_screen_resume = QPushButton("Resume")
+        self.btn_screen_resume.setEnabled(False)
+        self.btn_screen_resume.clicked.connect(self.screen_capturer.resume)
+
+        self.btn_screen_stop = QPushButton("Stop")
+        self.btn_screen_stop.setObjectName("danger")
+        self.btn_screen_stop.setEnabled(False)
+        self.btn_screen_stop.clicked.connect(self.screen_capturer.stop)
+
+        row1.addWidget(self.btn_screen_start)
+        row1.addWidget(self.btn_screen_pause)
+        row1.addWidget(self.btn_screen_resume)
+        row1.addWidget(self.btn_screen_stop)
+        ctrl_lay.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        self.chk_action_overlay = QCheckBox("Show Visual Action Overlay")
+        self.chk_action_overlay.setChecked(False)
+        self.chk_action_overlay.toggled.connect(self._on_action_overlay_toggled)
+        row2.addWidget(self.chk_action_overlay)
+        row2.addStretch(1)
+        self.screen_ts_label = QLabel("Last frame: --")
+        self.screen_ts_label.setObjectName("subtle")
+        row2.addWidget(self.screen_ts_label)
+        ctrl_lay.addLayout(row2)
+        lay.addWidget(ctrl_card)
+
+        preview_card, preview_lay = _card("Live Preview")
+        self.screen_preview = QLabel("Live screen preview is off. Click Start or Capture Screenshot.")
+        self.screen_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.screen_preview.setMinimumSize(640, 320)
+        self.screen_preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.screen_preview.setStyleSheet(
+            f"background: {INK}; border: 1px solid {LINE}; border-radius: 10px; color: {SUBTLE};"
+        )
+        preview_lay.addWidget(self.screen_preview, 1)
+        lay.addWidget(preview_card, 1)
+
+        ai_card, ai_lay = _card("Screenshot & AI Vision Analysis")
+        ai_row = QHBoxLayout()
+        self.btn_capture_shot = QPushButton("Capture Screenshot")
+        self.btn_capture_shot.clicked.connect(self._capture_single_screenshot)
+        self.screen_question_input = QLineEdit()
+        self.screen_question_input.setPlaceholderText("Ask SILVI about what is on screen...")
+        self.screen_question_input.returnPressed.connect(self._analyze_screen_question)
+        self.btn_screen_analyze = QPushButton("Analyze Screen")
+        self.btn_screen_analyze.setObjectName("primary")
+        self.btn_screen_analyze.clicked.connect(self._analyze_screen_question)
+        ai_row.addWidget(self.btn_capture_shot)
+        ai_row.addWidget(self.screen_question_input, 1)
+        ai_row.addWidget(self.btn_screen_analyze)
+        ai_lay.addLayout(ai_row)
+
+        self.chk_cloud_vision = QCheckBox("Authorize cloud vision analysis")
+        self.chk_cloud_vision.setChecked(False)
+        ai_lay.addWidget(self.chk_cloud_vision)
+
+        self.screen_analysis_output = QTextEdit()
+        self.screen_analysis_output.setReadOnly(True)
+        self.screen_analysis_output.setMaximumHeight(140)
+        self.screen_analysis_output.setPlaceholderText(
+            "Local Win32 inspection facts and authorized cloud vision answers appear here..."
+        )
+        ai_lay.addWidget(self.screen_analysis_output)
+        lay.addWidget(ai_card)
+
+        self._refresh_monitors()
+
+    def _refresh_monitors(self) -> None:
+        current_idx = self.cmb_monitor.currentData()
+        self.cmb_monitor.clear()
+        monitors = self.screen_capturer.list_monitors()
+        if not monitors:
+            self.cmb_monitor.addItem("Display 1 (default)", 0)
+            return
+        for m in monitors:
+            tag = " [Primary]" if m.get("primary") else ""
+            label = f"Display {m['index'] + 1}: {m['name']} ({m['width']}x{m['height']}){tag}"
+            self.cmb_monitor.addItem(label, m["index"])
+        if current_idx is not None:
+            pos = self.cmb_monitor.findData(current_idx)
+            if pos >= 0:
+                self.cmb_monitor.setCurrentIndex(pos)
+
+    def _start_screen_capture(self) -> None:
+        mon_idx = self.cmb_monitor.currentData()
+        fps_val = self.cmb_fps.currentData() or 5
+        self.screen_capturer.start(monitor_index=int(mon_idx or 0), fps=int(fps_val))
+
+    def _capture_single_screenshot(self) -> None:
+        mon_idx = int(self.cmb_monitor.currentData() or 0)
+        img, ts = self.screen_capturer.grab_once(monitor_index=mon_idx)
+        if img is not None:
+            self._on_screen_frame(img, ts)
+
+    def _on_screen_frame(self, img: QImage, ts: float) -> None:
+        self._last_screen_image = img
+        self._last_screen_ts = ts
+        target_size = self.screen_preview.contentsRect().size()
+        if target_size.width() < 320 or target_size.height() < 180:
+            target_size = self.screen_preview.minimumSize()
+        pix = QPixmap.fromImage(img).scaled(
+            target_size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self.screen_preview.setPixmap(pix)
+        stamp = datetime.fromtimestamp(ts).strftime("%H:%M:%S.%f")[:-3]
+        self.screen_ts_label.setText(f"Last frame: {stamp} ({img.width()}x{img.height()})")
+        if self.chk_action_overlay.isChecked():
+            self._update_action_overlay()
+
+    def _on_screen_state_changed(self, state: str) -> None:
+        is_running = state == "running"
+        is_paused = state == "paused"
+        self.btn_screen_start.setEnabled(state == "stopped")
+        self.btn_screen_pause.setEnabled(is_running)
+        self.btn_screen_resume.setEnabled(is_paused)
+        self.btn_screen_stop.setEnabled(is_running or is_paused)
+        if is_running:
+            self.screen_privacy_badge.setText("LIVE CAPTURE ACTIVE")
+            self.screen_privacy_badge.setStyleSheet(
+                f"background: #3B1219; color: {RED}; border: 1px solid {RED}; "
+                "border-radius: 8px; padding: 5px 12px; font-weight: 700;"
+            )
+        elif is_paused:
+            self.screen_privacy_badge.setText("CAPTURE: PAUSED")
+            self.screen_privacy_badge.setStyleSheet(
+                f"background: #2C220B; color: {AMBER}; border: 1px solid {AMBER}; "
+                "border-radius: 8px; padding: 5px 12px; font-weight: 700;"
+            )
+        else:
+            self.screen_privacy_badge.setText("CAPTURE: OFF")
+            self.screen_privacy_badge.setStyleSheet(
+                f"background: {SURFACE}; color: {SUBTLE}; border: 1px solid {LINE}; "
+                "border-radius: 8px; padding: 5px 12px; font-weight: 700;"
+            )
+
+    def _on_screen_error(self, msg: str) -> None:
+        self.screen_ts_label.setText(f"Capture error: {msg}")
+
+    def _selected_or_active_window(self):
+        if hasattr(self, "win_table"):
+            row = self.win_table.currentRow()
+            if row >= 0:
+                title_item = self.win_table.item(row, 1)
+                if title_item and title_item.text().strip():
+                    low = title_item.text().strip().lower()
+                    for w in self.desktop_op.list_windows():
+                        if low == w.title.lower():
+                            return w
+        return self.desktop_op.get_active_window()
+
+    def _on_action_overlay_toggled(self, checked: bool) -> None:
+        if checked:
+            self._update_action_overlay()
+        else:
+            self.action_overlay.clear()
+
+    def _update_action_overlay(self) -> None:
+        win = self._selected_or_active_window()
+        if win is None:
+            self.action_overlay.clear()
+            return
+        l, t, r, b = win.rect
+        w, h = max(1, r - l), max(1, b - t)
+        self.action_overlay.highlight_rect(l, t, w, h, label=win.title[:40], color=CYAN, duration_ms=0)
+
+    def _analyze_screen_question(self) -> None:
+        question = self.screen_question_input.text().strip() or "Describe the active window and visible elements."
+        if self._last_screen_image is None:
+            self._capture_single_screenshot()
+        img_bytes = b""
+        if self._last_screen_image is not None:
+            ba = QByteArray()
+            buf = QBuffer(ba)
+            buf.open(QIODevice.OpenModeFlag.WriteOnly)
+            self._last_screen_image.save(buf, "PNG")
+            buf.close()
+            img_bytes = bytes(ba.data())
+
+        win = self._selected_or_active_window()
+        visible_title = win.title if win else ""
+        res = self.screen_analyzer.analyze(
+            image_bytes=img_bytes,
+            question=question,
+            visible_window=visible_title,
+            cloud_authorized=self.chk_cloud_vision.isChecked(),
+        )
+        facts = res.get("local_facts") or {}
+        win_info = facts.get("window") or {}
+        ctrls = facts.get("controls") or []
+        lines = [
+            f"Question: {question}",
+            f"Window: {win_info.get('title', 'None')} | Local Controls Inspected: {len(ctrls)}",
+            f"Cloud Vision Used: {'Yes' if res.get('cloud_used') else 'No'}",
+        ]
+        if res.get("message"):
+            lines.append(f"Status: {res['message']}")
+        if res.get("answer") and res.get("answer") != res.get("message"):
+            lines.append(f"\nAnswer:\n{res['answer']}")
+        self.screen_analysis_output.setPlainText("\n".join(lines))
+
     def _build_projects_page(self) -> None:
         lay = self._add_page("projects")
         hdr = QLabel("Projects")
@@ -351,6 +792,8 @@ class SilviCommandCenter(QMainWindow):
         hdr = QLabel("Agent Constellation")
         hdr.setObjectName("h1")
         lay.addWidget(hdr)
+        self.agent_constellation = AgentConstellationWidget()
+        lay.addWidget(self.agent_constellation)
         self.agents_table = QTableWidget(0, 4)
         self.agents_table.setHorizontalHeaderLabels(["Agent", "Available", "Capabilities", "Cost Tier"])
         self.agents_table.horizontalHeader().setStretchLastSection(True)
@@ -501,10 +944,16 @@ class SilviCommandCenter(QMainWindow):
                 f"Projects: {len(projs)} | Tasks: {len(tasks)}\n"
                 f"CPU: {snap.get('cpu_percent')}% | RAM: {mem.get('used_gb', '?')}/{mem.get('total_gb', '?')} GB"
             )
+        elif key == "screen":
+            self._refresh_monitors()
+            if self.chk_action_overlay.isChecked():
+                self._update_action_overlay()
         elif key == "projects":
             self._refresh_projects()
         elif key == "agents":
             agents = self.supervisor.router.discover()
+            tasks = self.supervisor.list_tasks()
+            self.agent_constellation.set_data(agents, tasks)
             self.agents_table.setRowCount(len(agents))
             for i, a in enumerate(agents):
                 self.agents_table.setItem(i, 0, QTableWidgetItem(a.name))
@@ -573,3 +1022,8 @@ class SilviCommandCenter(QMainWindow):
             self.win_table.setItem(i, 0, QTableWidgetItem(str(w.hwnd)))
             self.win_table.setItem(i, 1, QTableWidgetItem(w.title))
             self.win_table.setItem(i, 2, QTableWidgetItem(w.class_name))
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.screen_capturer.stop()
+        self.action_overlay.clear()
+        super().closeEvent(event)

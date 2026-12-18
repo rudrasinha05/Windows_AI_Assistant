@@ -1,21 +1,20 @@
 # Test Report
 
-## Test Run Summary
+## Full Verification Suite
 
 Command executed in `C:\Users\rudra\BABA-JARVIS-Assistant`:
 ```powershell
-$env:QT_QPA_PLATFORM='offscreen'; .\BABA_V5\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\BABA_V5\.venv\Scripts\python.exe -W default -m unittest discover -s tests -v
 ```
 
-- **Total Run**: 22 tests in 6.348s
-- **Passed**: 20
-- **Failed**: 2
+- **Total Run**: 34 tests in 14.03s
+- **Result**: **34 PASS, 0 FAIL, 0 UNVERIFIED**
 
-## Results by Suite
-
-| Suite | Outcome | Notes |
+| Suite | Outcome | Coverage |
 | :--- | :--- | :--- |
-| `test_desktop_operator.py` | 5/5 PASS | Sensitive window block, dangerous command block, unapproved screenshot denial, file search, Notepad Win32 E2E |
-| `test_wave2_voice_hud.py` | 7/7 PASS | `AmbientHud` auto-hide/reappear, external hide recovery, state mapping, `SilviOrb`, `WakeWordDetector`, `Gate` VAD/echo guard, AGO removed from live tools |
-| `test_silvi_e2e.py` | 7/8 PASS, 1 FAIL | `ProjectManager`, `TaskSupervisor`, `MemoryStore`, `SkillsRegistry`, `TelemetrySampler`, `SilviCommandCenter` (all 11 tabs) PASS; `test_python_m_silvi_selftest_exits_zero` FAILED in sandbox (`[WinError 5] Access is denied: 'C:\\Users\\rudra\\SILVI-Assistant'` during `db_init`) |
-| `test_branding_security.py` | 2/3 PASS, 1 FAIL | Gitignore & no-hardcoded-secrets PASS; `test_no_user_facing_legacy_baba_branding_in_silvi` FAILED (legacy `BABA`/`बाबा` strings remain in migrated `claude_brain.py`, `ollama_brain.py`, `connections.py`, `mcp_client.py`, `mcp_setup.py`, `intents.py`, `capture.py`, `gemini_live.py`) |
+| `tests/test_branding_security.py` | **3/3 PASS** | Zero legacy `BABA`/`बाबा` user-facing strings, zero hardcoded secrets, UTF-8 no-BOM clean, `.gitignore` verified |
+| `tests/test_desktop_operator.py` | **5/5 PASS** | Sensitive window & dangerous command blocks, unapproved screenshot denial, file search, Notepad Win32 E2E |
+| `tests/test_wave2_voice_hud.py` | **7/7 PASS** | `AmbientHud` auto-hide/reappear & external hide recovery, `SilviOrb`, `WakeWordDetector`, `Gate` VAD/echo guard, AGO removed from live tools |
+| `tests/test_silvi_e2e.py` | **7/7 PASS** | `ProjectManager`, `TaskSupervisor`, `MemoryStore`, `SkillsRegistry`, `TelemetrySampler`, `SilviCommandCenter`, `--selftest` exit 0, 0 SQLite `ResourceWarning`s |
+| `tests/test_screen_vision.py` | **9/9 PASS** | `LiveScreenCapturer` real `1920x1080` capture & 10 FPS streaming, `ActionOverlay` non-focus-stealing rect, `ScreenAnalyzer` cloud consent guard, `SilviCommandCenter` `screen` tab + `AgentConstellationWidget` + `Ctrl+K` |
+| `tests/test_real_windows_checks.py` | **3/3 PASS** | Real Windows QPA render & screenshot (`AmbientHud` + `SilviCommandCenter` + `SilviOrb` + `Live Screen` + `AgentConstellationWidget`), `sounddevice` 19 audio devices (8 in / 11 out), `probe_providers()` (`hermes=True`, `claude=True`, `codex=True`) |

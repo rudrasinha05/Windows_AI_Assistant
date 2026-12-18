@@ -1,5 +1,6 @@
 """Durable SQLite Task Supervisor & Capability-Based Multi-Agent Router."""
 from __future__ import annotations
+from contextlib import contextmanager
 from dataclasses import dataclass, asdict
 from enum import Enum
 import hashlib
@@ -9,7 +10,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from typing import Any
+from typing import Any, Iterator
 import uuid
 
 from ..core.config import DB_PATH
@@ -48,6 +49,54 @@ class AgentRouter:
             AgentCapability("claude", shutil.which("claude") is not None, ("coding", "architecture", "review", "refactor"), "medium"),
             AgentCapability("codex", shutil.which("codex") is not None, ("coding", "tests", "debugging", "cli"), "medium"),
         ]
+
+    @staticmethod
+    def _cli_path(name: str) -> str | None:
+        found = shutil.which(name)
+        if found:
+            return found
+        if name == "hermes":
+            candidate = Path.home() / "AppData/Local/hermes/bin/hermes.exe"
+            if candidate.is_file():
+                return str(candidate)
+        return None
+
+    def probe_providers(self, ollama_url: str = "http://127.0.0.1:11434/api/tags", timeout: float = 0.5) -> dict[str, dict]:
+        """Check REAL availability of each provider (no hardcoded True). Never raises."""
+        results: dict[str, dict] = {}
+        # Gemini: API key present (value never returned)
+        try:
+            from ..security.secrets import get_gemini_api_key
+            has_key = get_gemini_api_key() is not None
+            results["gemini"] = {"available": has_key, "detail": "API key configured" if has_key else "No Gemini API key found"}
+        except Exception as exc:  # pragma: no cover - defensive
+            results["gemini"] = {"available": False, "detail": f"Key lookup failed: {type(exc).__name__}"}
+        # Ollama: quick local HTTP check
+        try:
+            import urllib.request
+            with urllib.request.urlopen(ollama_url, timeout=timeout) as resp:
+                ok = 200 <= resp.status < 300
+                models: list[str] = []
+                if ok:
+                    try:
+                        data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
+                        models = [m.get("name", "") for m in data.get("models", []) if isinstance(m, dict)]
+                    except Exception:
+                        models = []
+            results["ollama"] = {"available": ok, "detail": f"{len(models)} model(s) installed" if ok else f"HTTP {resp.status}", "models": models}
+        except Exception as exc:
+            close = getattr(exc, "close", None)  # HTTPError holds an open response; close it to avoid ResourceWarning
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+            results["ollama"] = {"available": False, "detail": f"Not reachable ({type(exc).__name__})", "models": []}
+        # CLI agents
+        for name in ("hermes", "claude", "codex"):
+            path = self._cli_path(name)
+            results[name] = {"available": path is not None, "detail": path or f"{name} CLI not found on PATH"}
+        return results
 
     def select(self, required_capabilities: tuple[str, ...]) -> AgentCapability:
         agents = [a for a in self.discover() if a.available]
@@ -90,11 +139,24 @@ class TaskSupervisor:
         self.router = AgentRouter()
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """Open a connection that commits on success, rolls back on error, and is ALWAYS closed."""
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def probe_providers(self) -> dict[str, dict]:
+        """Real availability of Gemini/Ollama/Hermes/Claude/Codex (delegates to the router)."""
+        return self.router.probe_providers()
 
     def _init_db(self) -> None:
         with self._lock, self._connect() as conn:
